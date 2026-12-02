@@ -210,7 +210,7 @@ const BONUS=[
 const LB_URL='https://dhf-leaderboards.dhfm91.workers.dev/v1/freddy-flames'; // shared leaderboard service (Cloudflare Worker): GET = top 10, POST = submit one score
 const lbReadJson = async r => { const t = await r.text(), i = t.search(/<!doctype|<html/i); return JSON.parse(i < 0 ? t : t.slice(0, i)); }; // the score host sometimes tacks a web page onto its reply; read only the JSON part
 const LB_SIZE=10;
-let hiscores=loadHi(), lbOnline=false, lbPending=null, justAdded=null;
+let hiscores=loadHi(), lbOnline=false, lbTooSoon=false, lbPending=null, justAdded=null; // lbTooSoon: score turned away, too soon after the last one
 function loadHi(){try{const s=JSON.parse(localStorage.getItem('freddyflames.board'));if(Array.isArray(s))return cleanBoard(s);}catch(e){}return [];}
 function saveHi(){try{localStorage.setItem('freddyflames.board',JSON.stringify(hiscores));}catch(e){}}
 function cleanBoard(a){
@@ -225,14 +225,16 @@ async function lbRequest(opts){
   finally{clearTimeout(t);}
 }
 async function refreshBoard(){
+  lbTooSoon=false;
   try{hiscores=cleanBoard(await lbReadJson(await lbRequest({})));lbOnline=true;saveHi();}catch(e){lbOnline=false;}
 }
 async function submitScore(n,sc,lv){
-  let list=hiscores;
+  let list=hiscores; lbTooSoon=false;
   try{list=cleanBoard(await lbReadJson(await lbRequest({})));lbOnline=true;}catch(e){lbOnline=false;}
   hiscores=cleanBoard(list.concat([[n,sc,lv]]));justAdded=[n,sc];saveHi();
   if(!lbOnline)return;
-  try{hiscores=cleanBoard(await lbReadJson(await lbRequest({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([n,sc,lv])})));saveHi();}catch(e){lbOnline=false;}
+  try{hiscores=cleanBoard(await lbReadJson(await lbRequest({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([n,sc,lv])})));saveHi();}
+  catch(e){if(String(e&&e.message).includes('429')){lbTooSoon=true;hiscores=list;justAdded=null;saveHi();}else lbOnline=false;}
 }
 const qualifies=sc=>sc>0&&(hiscores.length<LB_SIZE||sc>hiscores[hiscores.length-1][1]);
 
@@ -1007,6 +1009,7 @@ function drawAttract(){
       txt(ord[i],12,y,c);txt(r?r[0]:'---',56,y,c);txt(r?pad(r[1],6):'------',96,y,c);txt(r&&r[2]?'LV'+pad(r[2],2):'----',172,y,c);
     }
     if(!lbOnline)txt('OFFLINE - LAST KNOWN',112,204,'#5a5f70','center');
+    else if(lbTooSoon)txt('TOO SOON - SCORE NOT SAVED',112,204,'#5a5f70','center');
     if(blink)txt(touch?'TAP HERE TO START':'PRESS SPACE TO START',112,220,'#ff4a3a','center');
     txt('RECREATION OF ORIGINAL,',112,238,'#9aa1b5','center');txt('CIRCA 1983',112,249,'#9aa1b5','center');
   }
