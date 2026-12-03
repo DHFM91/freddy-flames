@@ -210,6 +210,9 @@ const BONUS=[
 const LB_URL='https://dhf-leaderboards.dhfm91.workers.dev/v1/freddy-flames'; // shared leaderboard service (Cloudflare Worker): GET = top 10, POST = submit one score
 const lbReadJson = async r => { const t = await r.text(), i = t.search(/<!doctype|<html/i); return JSON.parse(i < 0 ? t : t.slice(0, i)); }; // the score host sometimes tacks a web page onto its reply; read only the JSON part
 const LB_SIZE=10;
+// Blocked initials: refused at entry so the player can pick something else. Same list in every game and on the server.
+const BLOCKED_INITIALS = new Set(("ASS AZZ BCH CNT COK CLT CUM DCK DIC DIK DIX FAG FAP FCK FGT FKN FKU FUC FUK FUQ FUX GAY HOE JAP JIZ JZZ " +
+  "KKK KNT KYK KYS NGA NGR NIG NIP NZI PNS POS SEX SHT SUK SUX TIT TTS VAG WOP WTF XXX").split(" "));
 let hiscores=loadHi(), lbOnline=false, lbTooSoon=false, lbPending=null, justAdded=null; // lbTooSoon: score turned away, too soon after the last one
 function loadHi(){try{const s=JSON.parse(localStorage.getItem('freddyflames.board'));if(Array.isArray(s))return cleanBoard(s);}catch(e){}return [];}
 function saveHi(){try{localStorage.setItem('freddyflames.board',JSON.stringify(hiscores));}catch(e){}}
@@ -232,9 +235,13 @@ async function submitScore(n,sc,lv){
   let list=hiscores; lbTooSoon=false;
   try{list=cleanBoard(await lbReadJson(await lbRequest({})));lbOnline=true;}catch(e){lbOnline=false;}
   hiscores=cleanBoard(list.concat([[n,sc,lv]]));justAdded=[n,sc];saveHi();
-  if(!lbOnline)return;
+  if(!lbOnline)return false;
   try{hiscores=cleanBoard(await lbReadJson(await lbRequest({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([n,sc,lv])})));saveHi();}
-  catch(e){if(String(e&&e.message).includes('429')){lbTooSoon=true;hiscores=list;justAdded=null;saveHi();}else lbOnline=false;}
+  catch(e){
+    if(String(e&&e.message).includes('422')){hiscores=list;justAdded=null;saveHi();return true;} // refused as inappropriate: caller returns to initials entry
+    if(String(e&&e.message).includes('429')){lbTooSoon=true;hiscores=list;justAdded=null;saveHi();}else lbOnline=false;
+  }
+  return false;
 }
 const qualifies=sc=>sc>0&&(hiscores.length<LB_SIZE||sc>hiscores[hiscores.length-1][1]);
 
@@ -259,7 +266,7 @@ function togglePause(){if(st==='play'||st==='bonus'){paused=!paused;clearRaw();}
 addEventListener('keydown',e=>{
   ensureAudio();
   if(st==='initials'&&entry){
-    if(/^[a-zA-Z]$/.test(e.key)){if(!e.repeat){entry.c[entry.pos]=LETTERS.indexOf(e.key.toUpperCase());if(entry.pos<2)entry.pos++;sfx.tick();}e.preventDefault();return;}
+    if(/^[a-zA-Z]$/.test(e.key)){if(!e.repeat){entry.c[entry.pos]=LETTERS.indexOf(e.key.toUpperCase());entry.flag=false;if(entry.pos<2)entry.pos++;sfx.tick();}e.preventDefault();return;}
     if(e.key==='Backspace'){if(entry.pos>0)entry.pos--;sfx.tick();e.preventDefault();return;}
   }
   if(e.key==='m'||e.key==='M'){muted=!muted;return;}
@@ -736,13 +743,17 @@ function update(dt){
       break;
     case 'initials':{
       const A=LETTERS,e=entry,dv=(I.up?1:0)-(I.down?1:0);
-      const stepL=d=>{e.c[e.pos]=(e.c[e.pos]+d+A.length)%A.length;sfx.tick();};
+      const stepL=d=>{e.c[e.pos]=(e.c[e.pos]+d+A.length)%A.length;e.flag=false;sfx.tick();};
       if(P.up||P.down){e.rt=.4;stepL(dv);}
       else if(dv){e.rt=(e.rt||0)-dt;if(e.rt<=0){e.rt=.09;stepL(dv);}}
       if((P.left||P.jump)&&e.pos>0){e.pos--;sfx.tick();}
       if(P.fire||P.right||P.start){
         if(e.pos<2){e.pos++;sfx.tick();}
-        else{st='saving';sfx.clear();submitScore(e.c.map(i=>A[i]).join(''),score,level).finally(()=>toAttract(2));}
+        else{
+          const nm=e.c.map(i=>A[i]).join('').toUpperCase();
+          if(BLOCKED_INITIALS.has(nm)){e.flag=true;sfx.tick();}
+          else{e.flag=false;st='saving';sfx.clear();submitScore(nm,score,level).then(refused=>{if(refused){e.flag=true;e.pos=2;st='initials';}else toAttract(2);},()=>toAttract(2));}
+        }
       }
       break;}
   }
@@ -1080,6 +1091,7 @@ function render(){
     const A=LETTERS;
     for(let i=0;i<3;i++){const x=88+i*20,on=i===entry.pos;txt(A[entry.c[i]],x+4,124,on?'#ff4a3a':'#ffffff','left',16);if(on&&Math.floor(clock*4)%2)R(x+2,144,18,2,'#ff4a3a');}
     txt(pad(score,6),112,160,'#7fd0ff','center');
+    if(entry.flag){txt('FLAGGED AS POTENTIALLY',112,172,'#ff4a3a','center');txt('INAPPROPRIATE',112,181,'#ff4a3a','center');}
     if(touch){txt('STICK UP/DOWN: LETTER',112,192,'#9aa1b5','center');txt('RED BUTTON: NEXT',112,204,'#9aa1b5','center');}
     else{txt('TYPE YOUR INITIALS',112,192,'#9aa1b5','center');txt('THEN PRESS ENTER',112,204,'#9aa1b5','center');}
   }
